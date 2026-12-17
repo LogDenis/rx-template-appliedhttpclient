@@ -7,6 +7,8 @@ Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "AppliedHttpClient", "Applie
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AppliedHttpClientApp", "..\AppliedHttpClientApp\AppliedHttpClientApp.csproj", "{9C95999E-B717-488E-96AB-E22B4A8BC7D5}"
 EndProject
+Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "AppliedHttpClient.Tests", "..\AppliedHttpClient.Tests\AppliedHttpClient.Tests.csproj", "{3F2A7C41-8D6B-4E5A-9C10-5B7E2A9D4F63}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -21,6 +23,10 @@ Global
 		{9C95999E-B717-488E-96AB-E22B4A8BC7D5}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{9C95999E-B717-488E-96AB-E22B4A8BC7D5}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{9C95999E-B717-488E-96AB-E22B4A8BC7D5}.Release|Any CPU.Build.0 = Release|Any CPU
+{3F2A7C41-8D6B-4E5A-9C10-5B7E2A9D4F63}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+{3F2A7C41-8D6B-4E5A-9C10-5B7E2A9D4F63}.Debug|Any CPU.Build.0 = Debug|Any CPU
+{3F2A7C41-8D6B-4E5A-9C10-5B7E2A9D4F63}.Release|Any CPU.ActiveCfg = Release|Any CPU
+{3F2A7C41-8D6B-4E5A-9C10-5B7E2A9D4F63}.Release|Any CPU.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE
