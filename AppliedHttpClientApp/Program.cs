@@ -110,7 +110,9 @@ namespace AppliedHttpClientApp
       }
       catch (AppliedHttpClient.Infastructure.AppliedException ex)
       {
-        Console.WriteLine($"Request failed. Status: {(int?)ex.StatusCode ?? 0}, body length: {ex.Response?.ContentLength ?? 0}");
+        // StatusCode и ErrorBody сохраняются в самом исключении,
+        // поэтому доступны даже после освобождения ответа.
+        Console.WriteLine($"Request failed. Status: {(int?)ex.StatusCode ?? 0}, error body: {ex.ErrorBody}");
       }
 
       // Ответ с кодом ошибки можно получить и без исключения:

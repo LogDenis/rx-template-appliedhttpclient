@@ -169,6 +169,8 @@ namespace AppliedHttpClient.Builder
               // Для кодов 4xx повтор запроса не выполняется.
               if ((int)response.StatusCode < 500 || attempt == retries)
               {
+                // AppliedException считивает StatusCode и ErrorBody сразу в конструкторе,
+                // поэтому данные сохранятся даже после освобождения ответа ниже.
                 throw new AppliedException(
                   string.Format("Запрос {0} {1} завершился с кодом ошибки {2} ({3}).",
                     Method.Method, BuildUrl(), (int)response.StatusCode, response.ReasonPhrase),
@@ -181,6 +183,11 @@ namespace AppliedHttpClient.Builder
             }
 
             return new AppliedResponse(response);
+          }
+          catch (AppliedException)
+          {
+            // Готовое исключение с сохраненными данными ответа пробрасываем наверх как есть.
+            throw;
           }
           catch (Exception ex) when (!(ex is OperationCanceledException) || !cancellationToken.IsCancellationRequested)
           {

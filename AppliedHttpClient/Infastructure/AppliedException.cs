@@ -7,6 +7,9 @@ namespace AppliedHttpClient.Infastructure
   /// <summary>
   /// Исключение, возникающее при выполнении HTTP запроса.
   /// Содержит ответ сервера (включая тело ошибки), если сервер ответил не успешно.
+  /// Данные ответа считываются eagerly (сразу при создании исключения), поэтому
+  /// <see cref="StatusCode"/> и <see cref="ErrorBody"/> доступны всегда, даже после
+  /// освобождения ресурсов ответа или вызова из синхронного кода.
   /// </summary>
   public class AppliedException : Exception
   {
@@ -17,14 +20,14 @@ namespace AppliedHttpClient.Infastructure
     public AppliedResponse Response { get; }
 
     /// <summary>
-    /// Статус код ответа сервера, либо <c>0</c>, если ответа не было.
+    /// Статус код ответа сервера, либо <c>null</c>, если ответа не было.
     /// </summary>
-    public HttpStatusCode? StatusCode => Response?.StatusCode;
+    public HttpStatusCode? StatusCode { get; }
 
     /// <summary>
     /// Тело ответа с описанием ошибки в виде строки, либо пустая строка.
     /// </summary>
-    public string ErrorBody => Response?.ReadAsStringAsync().GetAwaiter().GetResult() ?? string.Empty;
+    public string ErrorBody { get; }
 
     /// <summary>
     /// Внутреннее исключение транспортного уровня (если было).
@@ -41,6 +44,25 @@ namespace AppliedHttpClient.Infastructure
       : base(message, innerException)
     {
       Response = response;
+      StatusCode = response?.StatusCode;
+
+      // Считаем тело ошибки сразу: иначе оно может стать недоступно
+      // после Dispose() ответа либо deadlock'нуться при синхронном вызове.
+      if (response != null)
+      {
+        try
+        {
+          ErrorBody = response.ReadAsStringAsync().GetAwaiter().GetResult();
+        }
+        catch
+        {
+          ErrorBody = string.Empty;
+        }
+      }
+      else
+      {
+        ErrorBody = string.Empty;
+      }
 
       HttpRequestException = innerException as HttpRequestException;
     }
