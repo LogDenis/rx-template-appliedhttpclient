@@ -1,10 +1,10 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
-using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Text;
+using System.Threading;
 using System.Threading.Tasks;
 
 namespace AppliedHttpClient.Infastructure
@@ -49,6 +49,11 @@ namespace AppliedHttpClient.Infastructure
     public HttpStatusCode StatusCode { get; }
 
     /// <summary>
+    /// Числовое значение статуса ответа (удобно для сравнений и логов).
+    /// </summary>
+    public int StatusCodeValue => (int)StatusCode;
+
+    /// <summary>
     /// Признак успешного ответа (код 2xx).
     /// </summary>
     public bool IsSuccessStatusCode { get; }
@@ -89,7 +94,40 @@ namespace AppliedHttpClient.Infastructure
     }
 
     /// <summary>
-    /// Поток, содержащий тело ответа.
+    /// Куки, полученные в ответе (заголовок Set-Cookie).
+    /// </summary>
+    public IList<Cookie> Cookies
+    {
+      get
+      {
+        var cookies = new List<Cookie>();
+
+        string setCookie = GetHeader("Set-Cookie");
+
+        if (!string.IsNullOrEmpty(setCookie))
+        {
+          // Разные реализации могут объединять значения через запятую.
+          foreach (string part in setCookie.Split(','))
+          {
+            var cookie = new Cookie();
+            string pair = part.Trim().Split(';')[0];
+            int eq = pair.IndexOf('=');
+
+            if (eq > 0)
+            {
+              cookie.Name = pair.Substring(0, eq).Trim();
+              cookie.Value = pair.Substring(eq + 1).Trim();
+              cookies.Add(cookie);
+            }
+          }
+        }
+
+        return cookies;
+      }
+    }
+
+    /// <summary>
+    /// Поток, содержащий тело ответа. Каждый вызов возвращает новый независимый поток.
     /// </summary>
     public Stream Response => new MemoryStream(BodyBytes, writable: false);
 
@@ -130,6 +168,37 @@ namespace AppliedHttpClient.Infastructure
     }
 
     /// <summary>
+    /// Прочитать тело ответа как строку синхронно.
+    /// </summary>
+    /// <returns>Тело ответа в виде строки.</returns>
+    public string ReadAsString()
+    {
+      return ReadAsStringAsync().GetAwaiter().GetResult();
+    }
+
+    /// <summary>
+    /// Десериализовать тело ответа в объект типа <typeparamref name="T"/> (JSON).
+    /// </summary>
+    /// <typeparam name="T">Целевой тип.</typeparam>
+    /// <returns>Десериализованный объект.</returns>
+    public T Json<T>()
+    {
+      return JsonAsync<T>().GetAwaiter().GetResult();
+    }
+
+    /// <summary>
+    /// Асинхронно десериализовать тело ответа в объект типа <typeparamref name="T"/> (JSON).
+    /// </summary>
+    /// <typeparam name="T">Целевой тип.</typeparam>
+    /// <returns>Задача, результатом которой является десериализованный объект.</returns>
+    public async Task<T> JsonAsync<T>()
+    {
+      string json = await ReadAsStringAsync();
+
+      return JsonProvider.Deserialize<T>(json);
+    }
+
+    /// <summary>
     /// Сохранить тело ответа в файл.
     /// </summary>
     /// <param name="path">Путь к файлу.</param>
@@ -138,6 +207,28 @@ namespace AppliedHttpClient.Infastructure
       using (var fileStream = File.Create(path))
       {
         await Response.CopyToAsync(fileStream);
+      }
+    }
+
+    /// <summary>
+    /// Сохранить тело ответа в файл синхронно.
+    /// </summary>
+    /// <param name="path">Путь к файлу.</param>
+    public void SaveToFile(string path)
+    {
+      SaveAsFileAsync(path).GetAwaiter().GetResult();
+    }
+
+    /// <summary>
+    /// Явно загрузить тело ответа в память (иначе загрузка произойдет лениво при первом обращении).
+    /// </summary>
+    /// <param name="cancellationToken">Токен отмены.</param>
+    /// <returns>Задача загрузки тела.</returns>
+    public async Task LoadBodyAsync(CancellationToken cancellationToken = default(CancellationToken))
+    {
+      if (body == null && httpResponseMessage.Content != null)
+      {
+        body = await httpResponseMessage.Content.ReadAsByteArrayAsync();
       }
     }
 

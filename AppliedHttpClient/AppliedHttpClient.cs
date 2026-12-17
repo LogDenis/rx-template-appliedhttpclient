@@ -1,6 +1,7 @@
 using AppliedHttpClient.Builder;
 using Enums = AppliedHttpClient.Enums;
 using HttpMethod = System.Net.Http.HttpMethod;
+using System;
 using System.Collections.Generic;
 
 namespace AppliedHttpClient
@@ -89,6 +90,39 @@ namespace AppliedHttpClient
     public static RequestBuilder Send(string method, string url)
     {
       return new RequestBuilder(url, new HttpMethod(method));
+    }
+
+    /// <summary>
+    /// Создать конструктор запроса с указанным HTTP методом и адресом ресурса.
+    /// </summary>
+    /// <param name="method">HTTP метод.</param>
+    /// <param name="url">Адрес ресурса.</param>
+    /// <returns>Конструктор запроса.</returns>
+    public static RequestBuilder Request(Enums.HttpMethod method, string url)
+    {
+      return new RequestBuilder(url, method);
+    }
+
+    /// <summary>
+    /// Сконструировать адрес ресурса относительно базового адреса
+    /// (удобно для работы с одним API по нескольким эндпоинтам).
+    /// </summary>
+    /// <param name="baseUrl">Базовый адрес (например, <c>https://api.example.com/v1</c>).</param>
+    /// <param name="relativePath">Относительный путь (например, <c>/posts/1</c>).</param>
+    /// <returns>Полный адрес ресурса.</returns>
+    public static string Url(string baseUrl, string relativePath)
+    {
+      if (string.IsNullOrWhiteSpace(baseUrl))
+      {
+        throw new ArgumentException("Базовый адрес не может быть пустым.", nameof(baseUrl));
+      }
+
+      if (string.IsNullOrEmpty(relativePath))
+      {
+        return baseUrl;
+      }
+
+      return baseUrl.TrimEnd('/') + "/" + relativePath.TrimStart('/');
     }
   }
 }

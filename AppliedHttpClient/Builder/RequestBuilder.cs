@@ -2,12 +2,12 @@ using Enums = AppliedHttpClient.Enums;
 using AppliedHttpClient.Infastructure;
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Net;
 using System.Net.Http;
-using System.Net.Http.Headers;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -15,7 +15,9 @@ using System.Threading.Tasks;
 namespace AppliedHttpClient.Builder
 {
   /// <summary>
-  /// Конструктор запроса.
+  /// Конструктор запроса. Изолированный экземпляр: все методы возвращают <c>this</c>,
+  /// что позволяет строить запрос цепочкой. Потокобезопасен при условии,
+  /// что один экземпляр не изменяется из нескольких потоков одновременно.
   /// </summary>
   public partial class RequestBuilder
   {
@@ -57,17 +59,38 @@ namespace AppliedHttpClient.Builder
     /// <summary>
     /// Количество повторных попыток при ошибке выполнения запроса.
     /// </summary>
-    private int retries;
+    private int retries = AppliedDefaults.Retries;
 
     /// <summary>
-    /// Считать ли коды ошибок HTTP (4xx, 5xx) неудачей для повторных попыток и выброса исключения.
+    /// Базовый интервал между повторными попытками (растет экспоненциально).
+    /// </summary>
+    private TimeSpan retryBaseDelay = AppliedDefaults.RetryBaseDelay;
+
+    /// <summary>
+    /// Считать ли коды ошибок HTTP (4xx, 5xx) неудачей: выбрасывать <see cref="AppliedException"/>
+    /// и выполнять повторные попытки для кодов из <see cref="AppliedDefaults.RetryStatusCodes"/>.
     /// </summary>
     private bool throwOnNonSuccessStatusCode = true;
 
     /// <summary>
-    /// Интервал между повторными попытками.
+    /// Разрешить автоматические переадресации (3xx).
     /// </summary>
-    private TimeSpan retryDelay = TimeSpan.FromSeconds(1);
+    private bool allowAutoRedirect = AppliedDefaults.AllowAutoRedirect;
+
+    /// <summary>
+    /// Принимать SSL сертификаты, не прошедшие проверку.
+    /// </summary>
+    private bool allowInsecureCertificates = AppliedDefaults.AllowInsecureCertificates;
+
+    /// <summary>
+    /// Прокси-сервер либо <c>null</c>.
+    /// </summary>
+    private IWebProxy proxy = AppliedDefaults.Proxy;
+
+    /// <summary>
+    /// Хранилище cookies либо <c>null</c>.
+    /// </summary>
+    private CookieContainer cookieContainer = AppliedDefaults.CookieContainer;
 
     /// <summary>
     /// Адрес ресурса.
@@ -88,6 +111,17 @@ namespace AppliedHttpClient.Builder
     {
       Url = url;
       Method = method;
+
+      // Глобальные заголовки по умолчанию: конкретный запрос может их переопределить.
+      foreach (var header in AppliedDefaults.DefaultHeaders)
+      {
+        headers[header.Key] = header.Value;
+      }
+
+      if (!string.IsNullOrWhiteSpace(AppliedDefaults.UserAgent))
+      {
+        headers["User-Agent"] = AppliedDefaults.UserAgent;
+      }
     }
 
     /// <summary>
@@ -128,6 +162,19 @@ namespace AppliedHttpClient.Builder
     }
 
     /// <summary>
+    /// Выполнить запрос синхронно и десериализовать JSON ответ в объект типа <typeparamref name="T"/>.
+    /// </summary>
+    /// <typeparam name="T">Целевой тип.</typeparam>
+    /// <returns>Десериализованный объект.</returns>
+    public T Send<T>()
+    {
+      using (var response = Send())
+      {
+        return response.Json<T>();
+      }
+    }
+
+    /// <summary>
     /// Выполнить запрос асинхронно и вернуть ответ.
     /// </summary>
     /// <param name="cancellationToken">Токен отмены.</param>
@@ -139,15 +186,21 @@ namespace AppliedHttpClient.Builder
         throw new InvalidOperationException("Не задан адрес ресурса.");
       }
 
-      HttpClient client = HttpClientFactory.GetClient(useDefaultCredentials, networkCredential, allowAutoRedirect: true);
+      HttpClient client = HttpClientFactory.GetClient(BuildClientConfiguration());
 
       Exception lastException = null;
+      var stopwatch = Stopwatch.StartNew();
 
       for (int attempt = 0; attempt <= retries; attempt++)
       {
         if (attempt > 0)
         {
-          await Task.Delay(retryDelay, cancellationToken);
+          // Экспоненциальный backoff: base * 2^(attempt-1), но не более RetryMaxDelay.
+          double delayMs = Math.Min(
+            retryBaseDelay.TotalMilliseconds * Math.Pow(2, attempt - 1),
+            AppliedDefaults.RetryMaxDelay.TotalMilliseconds);
+
+          await Task.Delay(TimeSpan.FromMilliseconds(delayMs), cancellationToken);
         }
 
         using (var requestMessage = BuildRequestMessage())
@@ -166,10 +219,16 @@ namespace AppliedHttpClient.Builder
             {
               var errorResponse = new AppliedResponse(response);
 
-              // Для кодов 4xx повтор запроса не выполняется.
-              if ((int)response.StatusCode < 500 || attempt == retries)
+              // Повтор выполняется только для кодов из списка retry и только пока попытки не исчерпаны.
+              bool shouldRetry = AppliedDefaults.RetryStatusCodes.Contains(response.StatusCode)
+                && attempt < retries;
+
+              if (!shouldRetry)
               {
-                // AppliedException считивает StatusCode и ErrorBody сразу в конструкторе,
+                stopwatch.Stop();
+                Log(stopwatch.Elapsed, (int)response.StatusCode, null);
+
+                // AppliedException считывает StatusCode и ErrorBody сразу в конструкторе,
                 // поэтому данные сохранятся даже после освобождения ответа ниже.
                 throw new AppliedException(
                   string.Format("Запрос {0} {1} завершился с кодом ошибки {2} ({3}).",
@@ -181,6 +240,9 @@ namespace AppliedHttpClient.Builder
               lastException = null;
               continue;
             }
+
+            stopwatch.Stop();
+            Log(stopwatch.Elapsed, (int)response.StatusCode, null);
 
             return new AppliedResponse(response);
           }
@@ -200,10 +262,54 @@ namespace AppliedHttpClient.Builder
         }
       }
 
+      stopwatch.Stop();
+      Log(stopwatch.Elapsed, -1, lastException?.Message);
+
       throw new AppliedException(
         string.Format("Запрос {0} {1} выполнен с ошибкой после {2} попыток.", Method.Method, BuildUrl(), retries + 1),
         response: null,
         innerException: lastException);
+    }
+
+    /// <summary>
+    /// Выполнить запрос асинхронно и десериализовать JSON ответ в объект типа <typeparamref name="T"/>.
+    /// </summary>
+    /// <typeparam name="T">Целевой тип.</typeparam>
+    /// <param name="cancellationToken">Токен отмены.</param>
+    /// <returns>Задача, результатом которой является десериализованный объект.</returns>
+    public async Task<T> SendAsync<T>(CancellationToken cancellationToken = default(CancellationToken))
+    {
+      using (var response = await SendAsync(cancellationToken))
+      {
+        return await response.JsonAsync<T>();
+      }
+    }
+
+    /// <summary>
+    /// Сформировать конфигурацию HTTP клиента для запроса.
+    /// </summary>
+    private ClientConfiguration BuildClientConfiguration()
+    {
+      return new ClientConfiguration
+      {
+        UseDefaultCredentials = useDefaultCredentials,
+        CredentialUserName = networkCredential?.UserName,
+        NetworkCredential = networkCredential,
+        AllowAutoRedirect = allowAutoRedirect,
+        AllowInsecureCertificates = allowInsecureCertificates,
+        Proxy = proxy,
+        CookieContainer = cookieContainer
+      };
+    }
+
+    /// <summary>
+    /// Записать результат запроса в лог (если логирование включено).
+    /// </summary>
+    private void Log(TimeSpan elapsed, int statusCode, string errorMessage)
+    {
+      Action<string, string, int, TimeSpan, string> logger = AppliedDefaults.Logger;
+
+      logger?.Invoke(Method.Method, BuildUrl(), statusCode, elapsed, errorMessage);
     }
 
     /// <summary>
@@ -258,7 +364,7 @@ namespace AppliedHttpClient.Builder
       }
 
       string query = string.Join("&", queryParameters.Select(p =>
-        string.Format("{0}={1}", Uri.EscapeDataString(p.Key), Uri.EscapeDataString(p.Value ?? string.Empty))));
+        string.Format(CultureInfo.InvariantCulture, "{0}={1}", Uri.EscapeDataString(p.Key), Uri.EscapeDataString(p.Value ?? string.Empty))));
 
       return Url.Contains("?") ? Url + "&" + query : Url + "?" + query;
     }

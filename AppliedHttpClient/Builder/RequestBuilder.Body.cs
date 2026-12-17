@@ -1,4 +1,5 @@
 using AppliedHttpClient.Enums;
+using AppliedHttpClient.Infastructure;
 using HttpMethod = System.Net.Http.HttpMethod;
 using System;
 using System.Collections.Generic;
@@ -22,6 +23,21 @@ namespace AppliedHttpClient.Builder
     public RequestBuilder BodyJson(string content)
     {
       return SetContent(new StringContent(content, defaultEncoding, ContentType.ApplicationJson));
+    }
+
+    /// <summary>
+    /// Отправить объект в виде JSON данных (сериализация через <see cref="JsonProvider"/>).
+    /// </summary>
+    /// <param name="value">Объект сериализации.</param>
+    /// <returns>Конструктор запроса.</returns>
+    public RequestBuilder BodyJson(object value)
+    {
+      if (value == null)
+      {
+        throw new ArgumentNullException(nameof(value));
+      }
+
+      return BodyJson(JsonProvider.Serialize(value));
     }
 
     /// <summary>
@@ -88,6 +104,26 @@ namespace AppliedHttpClient.Builder
     }
 
     /// <summary>
+    /// Отправить произвольный поток (application/octet-stream).
+    /// Данные читаются из потока стримингом, без загрузки целиком в память.
+    /// </summary>
+    /// <param name="stream">Поток данных.</param>
+    /// <param name="contentType">Content-Type (по умолчанию application/octet-stream).</param>
+    /// <returns>Конструктор запроса.</returns>
+    public RequestBuilder BodyStream(Stream stream, string contentType = ContentType.ApplicationOctetStream)
+    {
+      if (stream == null)
+      {
+        throw new ArgumentNullException(nameof(stream));
+      }
+
+      var content = new StreamContent(stream);
+      content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue(contentType);
+
+      return SetContent(content);
+    }
+
+    /// <summary>
     /// Загрузить файл (multipart/form-data).
     /// </summary>
     /// <param name="pathToFile">Путь до файла.</param>
@@ -112,11 +148,13 @@ namespace AppliedHttpClient.Builder
         throw new FileNotFoundException("Файл не найден.", pathToFile);
       }
 
-      byte[] fileBytes = File.ReadAllBytes(pathToFile);
+      // Поток открывается и передается в содержимое: файл не загружается целиком в память.
+      // Освобождается автоматически вместе с HttpContent после выполнения запроса.
+      var fileStream = File.OpenRead(pathToFile);
 
       var multipart = new MultipartFormDataContent();
 
-      var fileContent = new ByteArrayContent(fileBytes);
+      var fileContent = new StreamContent(fileStream);
       fileContent.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue(ContentType.ApplicationOctetStream);
       fileContent.Headers.ContentDisposition = new System.Net.Http.Headers.ContentDispositionHeaderValue("form-data")
       {
@@ -150,7 +188,7 @@ namespace AppliedHttpClient.Builder
           throw new FileNotFoundException("Файл не найден.", file.Value);
         }
 
-        var fileContent = new ByteArrayContent(File.ReadAllBytes(file.Value));
+        var fileContent = new StreamContent(File.OpenRead(file.Value));
         fileContent.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue(ContentType.ApplicationOctetStream);
         fileContent.Headers.ContentDisposition = new System.Net.Http.Headers.ContentDispositionHeaderValue("form-data")
         {
