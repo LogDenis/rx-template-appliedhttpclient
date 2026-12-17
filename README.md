@@ -7,17 +7,73 @@
 
 Библиотека позволяет отправлять HTTP запросы, для взаимодействия с веб сервисами построеными как по технологии REST API, так и использующими протокол SOAP.
 
-Реализованы методы Get, Post, Put, Delete. 
+Реализованы методы Get, Post, Put, Patch, Delete, Head, Options, а также произвольный HTTP метод.
+Каждый метод доступен в синхронном (`Send()`) и асинхронном (`SendAsync()`) вариантах; есть типизированная отправка и чтение JSON (`SendAsync<T>()`, `response.Json<T>()`).
 
-Методы аутентификации: 
+Методы аутентификации:
 1. Basic
 2. Bearer
 3. Ntlm
+4. Windows (DefaultCredentials)
 
 Типы тела запроса:
-1. Json
+1. Json (строка или объект, сериализуемый через Newtonsoft.Json)
 2. Xml
-3. Загрузка файла
+3. Текст / произвольные байты / поток
+4. form-urlencoded
+5. Загрузка файла (multipart/form-data)
+
+Настройки выполнения запроса:
+- таймаут, повторные попытки (retry с экспоненциальным backoff), переадресации;
+- прокси, cookies, User-Agent, заголовки по умолчанию;
+- прием непроверенных SSL сертификатов;
+- логирование каждого запроса;
+- режим без исключения при HTTP ошибках (`WithoutThrowOnNonSuccessStatusCode()`).
+Глобальные значения задаются в `AppliedDefaults` и переопределяются на уровне конкретного запроса.
+
+Примеры использования:
+
+```csharp
+using AppliedHttpClient;
+
+// Быстрый GET с типизированным разбором ответа.
+using (var response = AppliedHttpClient.Get("https://api.example.com/posts/1").Send())
+{
+  var post = response.Json<Post>();
+}
+
+// POST JSON объекта с Bearer токеном, таймаутом и повторными попытками.
+var created = await AppliedHttpClient.Post("https://api.example.com/posts")
+  .Bearer(token)
+  .BodyJson(new Post { Title = "foo", Body = "bar" })
+  .Timeout(30)
+  .WithRetries(retries: 3)
+  .SendAsync<Post>();
+
+// Загрузка файла (multipart/form-data).
+using (var response = AppliedHttpClient.Post("https://api.example.com/upload")
+  .Upload(@"C:\Temp\Doc.docx", "file")
+  .Send())
+{
+  Console.WriteLine(response.StatusCode);
+}
+
+// Сохранение бинарного ответа в файл.
+using (var response = AppliedHttpClient.Get("https://api.example.com/report.pdf").Send())
+{
+  response.SaveToFile(@"C:\Temp\report.pdf");
+}
+
+// Обработка ошибок: код и тело ответа доступны в AppliedException.
+try
+{
+  AppliedHttpClient.Delete("https://api.example.com/posts/999").Send();
+}
+catch (Infastructure.AppliedException ex)
+{
+  Console.WriteLine($"Status: {(int?)ex.StatusCode ?? 0}, body: {ex.ErrorBody}");
+}
+```
 
 Для обработки результата запроса определено 2 метода:
 1. OnSuccess – выполняется в случае успешного выполнения запроса. Данный метод в себе содержит структуру ответа из следующих свойств:
@@ -33,6 +89,13 @@
 При оформлении ошибки, опишите сценарий для воспроизведения. Для пожеланий приведите обоснование для описываемых изменений - частоту использования, бизнес-ценность, риски и/или эффект от реализации.
 > 
 > Внимание! Изменения будут вноситься только в новые версии.
+
+## Тесты
+В репозитории есть проект `AppliedHttpClient.Tests` (xUnit) с интеграционными тестами против локального HTTP сервера:
+
+```bash
+dotnet test AppliedHttpClient.Tests/AppliedHttpClient.Tests.csproj
+```
 
 ## Варианты расширения функциональности на проектах
 1. Создание своего HTTP клиента под разные нужды

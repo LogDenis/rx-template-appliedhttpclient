@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Text.Json;
 using System.Threading.Tasks;
 
 namespace AppliedHttpClientApp
@@ -19,14 +18,14 @@ namespace AppliedHttpClientApp
     {
       const string baseUrl = "https://jsonplaceholder.typicode.com";
 
-      // Синхронный GET запрос с удобным чтением ответа.
+      // Синхронный GET запрос с типизированным чтением JSON-ответа (Newtonsoft.Json).
       using (var response = AppliedHttpClient.AppliedHttpClient.Get($"{baseUrl}/posts/1")
         .Header("Accept", "application/json")
         .Send())
       {
         Console.WriteLine($"Status: {response.StatusCode}, Content-Type: {response.ContentType}");
 
-        var post = JsonSerializer.Deserialize<Post>(await response.ReadAsStringAsync());
+        var post = response.Json<Post>();
         Console.WriteLine($"Post: id={post.id}, title={post.title}");
       }
 
@@ -48,9 +47,9 @@ namespace AppliedHttpClientApp
         Console.WriteLine($"Created: {response.StatusCode}");
       }
 
-      // PUT JSON - изменение ресурса.
+      // PUT - изменение ресурса: BodyJson(object) сериализует объект через JsonProvider (Newtonsoft.Json).
       using (var response = AppliedHttpClient.AppliedHttpClient.Put($"{baseUrl}/posts/1")
-        .BodyJson(JsonSerializer.Serialize(new Post { id = 1, userId = 1, title = "updated", body = "updated body" }))
+        .BodyJson(new Post { id = 1, userId = 1, title = "updated", body = "updated body" })
         .Send())
       {
         Console.WriteLine($"Updated: {response.StatusCode}");
