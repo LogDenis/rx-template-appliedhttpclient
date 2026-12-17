@@ -1,13 +1,16 @@
-﻿namespace AppliedHttpClient.Enums
+namespace AppliedHttpClient.Enums
 {
   /// <summary>
-  /// Типы запросов.
+  /// Типы HTTP запросов.
   /// </summary>
   public enum HttpMethod
   {
     Get,
     Post,
     Put,
-    Delete
+    Patch,
+    Delete,
+    Head,
+    Options
   }
 }

@@ -1,171 +1,125 @@
-﻿using System;
-using System.IO;
+using System;
+using System.Collections.Generic;
 using System.Text.Json;
+using System.Threading.Tasks;
 
 namespace AppliedHttpClientApp
 {
   internal class Program
   {
-    private class Product
+    private class Post
     {
       public int id { get; set; }
-      public string homepage { get; set; }
-      public string description { get; set; }
+      public int userId { get; set; }
+      public string title { get; set; }
+      public string body { get; set; }
     }
 
-    static void Main(string[] args)
+    static async Task Main(string[] args)
     {
-      string content = "{\"homepage\": \"dir.com\",\"description\": \"online dir\"}";
-      Product product = null;
-      string testResult = string.Empty;
-      string pathToFile = @"D:\TestDoc.docx";
-      string token = "eyJraWQiOiItSE5TUmtwMWdXcG9QcC1wWVBmU1U4UW1fdng4Q0VwdzRSdTZTQU9WLThRIiwiYWxnIjoiUlMyNTYifQ.eyJ2ZXIiOjEsImp0aSI6IkFULmRZSXE2S3lSNHJWbzJtUlRBS2c0VW0yRWZ1aGxtbnVBSHlQakM0eGlXQzgub2FydXV3enF0T3ZLdm5sSHk0eDYiLCJpc3MiOiJodHRwczovL2Rldi00NTc5MzEub2t0YS5jb20vb2F1dGgyL2F1c2hkNGM5NVF0RkhzZld0NHg2IiwiYXVkIjoiYXBpIiwiaWF0IjoxNjYwODA5NDY1LCJleHAiOjE2NjA4MTMwNjUsImNpZCI6IjBvYWhkaGprdXRhR2NJSzJNNHg2IiwidWlkIjoiMDB1aGVuaDFwVkRNZzJ1ZXg0eDYiLCJzY3AiOlsib2ZmbGluZV9hY2Nlc3MiXSwiYXV0aF90aW1lIjoxNjYwODA5NDY1LCJzdWIiOiJhcGktdXNlcjRAaXd0Lm5ldCJ9.BBa0dkbDGM9eY-F4suCKySkhaiG47Y6w-aR2cAqMtHJ93q9xQKBSUlg02zOgfG-k5Ds8rJOtOKNfuwK0U-Rk7dhYF76b3eBJVRlivoRkjEH-RGzm7ZHH68-lKnwK6WoubH1h-qF_irQ6IxfrJAQoAxAejU7vqdA-cpNUzMnxaOsWrBNihfBVrZ5jpGT7azWVfyp45vhptDAN6wscwbAj1CKxup0y7LAGeEXe7hOD2Np0imoQOIUZ_9R1L8qo62De5M-pexovA5brouuRji6cuQGUtfxedhFB2pMbf1u3zTN8nygzvu_JOrWlNoOQqaI6vTD8_O_bPXJa2fkLJIjSRw";
-      string token2 = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJodHRwOi8vc2NoZW1hcy54bWxzb2FwLm9yZy93cy8yMDA1LzA1L2lkZW50aXR5L2NsYWltcy9uYW1lIjoiYWRtaW4iLCJleHAiOjE2NjExNjY3MjAsImlzcyI6Imh0dHBzOi8vbXl3ZWJhcGkuY29tIiwiYXVkIjoiTXkgV2ViQXBpIFVzZXJzIn0.o1cYK3Xqa291A4Q1vhaK_FAYkKOsaHrFVIsyLl0GQRE";
+      const string baseUrl = "https://jsonplaceholder.typicode.com";
 
-      // Header
-      //AppliedHttpClient.AppliedHtttpClient.Get("")
-      //.Headers("Token", "ji(#grtash$#@gffsdhueHe[,adasnuWJ!br#gey*ie8366heGye#6egd#Uerg")
-      //.OnFail(result =>
-      //{
-      //  Console.WriteLine(result);
-      //})
-      //.OnSuccess((result) =>
-      //{
-      //  using (StreamReader sr = new StreamReader(result.Response))
-      //  {
-      //    Console.WriteLine(sr.ReadToEnd());
-      //  }
-      //})
-      //.Send();
-
-      // Basic
-      //AppliedHttpClient.AppliedHtttpClient.Get("https://localhost:57345/api/Values/basic")
-      //.Basic("admin", "admin")
-      //.OnFail(result =>
-      //{
-      //  Console.WriteLine(result);
-      //})
-      //.OnSuccess((result) =>
-      //{
-      //  using (StreamReader sr = new StreamReader(result.Response))
-      //  {
-      //    Console.WriteLine(sr.ReadToEnd());
-      //  }
-      //})
-      //.Send();
-
-      // Bearer
-      //AppliedHttpClient.AppliedHtttpClient.Get("https://api.instantwebtools.net/v2/airlines")
-      //AppliedHttpClient.AppliedHtttpClient.Get("https://localhost:57345/api/Values/jwt")
-      //.Bearer(token2)
-      //.OnFail(result =>
-      //{
-      //  Console.WriteLine(result);
-      //})
-      //.OnSuccess((result) =>
-      //{
-      //  using (StreamReader sr = new StreamReader(result.Response))
-      //  {
-      //    Console.WriteLine(sr.ReadToEnd());
-      //  }
-      //})
-      //.Send();
-
-      // NTLM
-      //AppliedHttpClient.AppliedHtttpClient.Get("https://localhost:57345/api/Values/jwt")
-      //.Ntlm("login", "password")
-      //.OnFail(result =>
-      //{
-      //  Console.WriteLine(result);
-      //})
-      //.OnSuccess((heders, result) =>
-      //{
-      //  using (StreamReader sr = new StreamReader(result))
-      //  {
-      //    Console.WriteLine(sr.ReadToEnd());
-      //  }
-      //})
-      //.Send();
-
-      //AppliedHttpClient.AppliedHtttpClient.Post("https://v2.convertapi.com/upload")
-      // Отправка файла
-      //AppliedHttpClient.AppliedHtttpClient.Post("http://localhost:5000/weatherforecast/upload")
-      //.Upload(pathToFile, "file")
-      //.OnFail(result =>
-      //{
-      //  Console.WriteLine(result);
-      //})
-      //.OnSuccess((heders, result) =>
-      //{
-      //  using (StreamReader sr = new StreamReader(result))
-      //  {
-      //    Console.WriteLine(sr.ReadToEnd());
-      //  }
-      //})
-      //.Send();
-
-      // Получение продукта
-      AppliedHttpClient.AppliedHttpClient.Get("https://www.onlinetool.in/api/products/2/")
-      .OnSuccess(result =>
+      // Синхронный GET запрос с удобным чтением ответа.
+      using (var response = AppliedHttpClient.AppliedHttpClient.Get($"{baseUrl}/posts/1")
+        .Header("Accept", "application/json")
+        .Send())
       {
-        using (StreamReader sr = new StreamReader(result.Response))
+        Console.WriteLine($"Status: {response.StatusCode}, Content-Type: {response.ContentType}");
+
+        var post = JsonSerializer.Deserialize<Post>(await response.ReadAsStringAsync());
+        Console.WriteLine($"Post: id={post.id}, title={post.title}");
+      }
+
+      // Асинхронный GET запрос с параметрами строки запроса, таймаутом и повторными попытками.
+      using (var response = await AppliedHttpClient.AppliedHttpClient.Get($"{baseUrl}/posts")
+        .Query("userId", "1")
+        .Timeout(30)
+        .WithRetries(retries: 2)
+        .SendAsync())
+      {
+        Console.WriteLine($"List status: {response.StatusCode}, length: {response.ContentLength} bytes");
+      }
+
+      // POST JSON - создание ресурса.
+      using (var response = AppliedHttpClient.AppliedHttpClient.Post($"{baseUrl}/posts")
+        .BodyJson("{\"title\": \"foo\", \"body\": \"bar\", \"userId\": 1}")
+        .Send())
+      {
+        Console.WriteLine($"Created: {response.StatusCode}");
+      }
+
+      // PUT JSON - изменение ресурса.
+      using (var response = AppliedHttpClient.AppliedHttpClient.Put($"{baseUrl}/posts/1")
+        .BodyJson(JsonSerializer.Serialize(new Post { id = 1, userId = 1, title = "updated", body = "updated body" }))
+        .Send())
+      {
+        Console.WriteLine($"Updated: {response.StatusCode}");
+      }
+
+      // PATCH - частичное изменение ресурса.
+      using (var response = AppliedHttpClient.AppliedHttpClient.Patch($"{baseUrl}/posts/1")
+        .BodyJson("{\"title\": \"patched\"}")
+        .Send())
+      {
+        Console.WriteLine($"Patched: {response.StatusCode}");
+      }
+
+      // form-urlencoded данные.
+      using (var response = AppliedHttpClient.AppliedHttpClient.Post($"{baseUrl}/posts")
+        .BodyForm(new Dictionary<string, string> { { "title", "form title" }, { "body", "form body" } })
+        .Send())
+      {
+        Console.WriteLine($"Form posted: {response.StatusCode}");
+      }
+
+      // HEAD запрос - только заголовки.
+      using (var response = AppliedHttpClient.AppliedHttpClient.Head($"{baseUrl}/posts/1")
+        .Send())
+      {
+        Console.WriteLine($"HEAD status: {response.StatusCode}, last-modified header: {response.GetHeader("Content-Length")}");
+      }
+
+      // DELETE - удаление ресурса.
+      using (var response = AppliedHttpClient.AppliedHttpClient.Delete($"{baseUrl}/posts/1")
+        .Send())
+      {
+        Console.WriteLine($"Deleted: {response.StatusCode}");
+      }
+
+      // Примеры аутентификации (раскомментируйте при необходимости):
+      // Basic:  ...Get(url).Basic("login", "password").Send()
+      // Bearer: ...Get(url).Bearer(token).Send()
+      // NTLM:   ...Get(url).Ntlm("login", "password", "domain").Send()
+      // Windows:...Get(url).DefaultCredentials().Send()
+
+      // Загрузка файла (multipart/form-data):
+      // using (var response = AppliedHttpClient.AppliedHttpClient.Post(uploadUrl)
+      //   .Upload(@"C:\Temp\TestDoc.docx", "file")
+      //   .Send())
+      // {
+      //   Console.WriteLine(await response.ReadAsStringAsync());
+      // }
+
+      // Обработка ошибок: код и тело ответа сервера доступны через AppliedException.
+      try
+      {
+        using (AppliedHttpClient.AppliedHttpClient.Get($"{baseUrl}/posts/9999999").Send())
         {
-          product = JsonSerializer.Deserialize<Product>(sr.ReadToEnd());
+          Console.WriteLine("Unexpected success.");
         }
-      })
-      .OnFail(result =>
+      }
+      catch (AppliedHttpClient.Infastructure.AppliedException ex)
       {
-        Console.WriteLine(result);
-      })
-      .Send();
+        Console.WriteLine($"Request failed. Status: {(int?)ex.StatusCode ?? 0}, body length: {ex.Response?.ContentLength ?? 0}");
+      }
 
-      //AppliedHttpClient.AppliedHtttpClient.Get("http://localhost:5000/weatherforecast").OnSuccess(result =>
-      //{
-      //  product = JsonSerializer.Deserialize<Product>(result);
-      //})
-      //.OnFail(result =>
-      //{
-      //  Console.WriteLine(result);
-      //})
-      //.Send();
-
-      // Изменение продукта
-      //product.homepage = "test Homepage";
-      //product.description = "test Description";
-
-      //AppliedHttpClient.AppliedHtttpClient.Put($"https://www.onlinetool.in/api/products/{product.id}")
-      //.BodyJson(JsonSerializer.Serialize<Product>(product))
-      //.OnSuccess(result =>
-      //{
-      //  testResult = result;
-      //})
-      //.OnFail(result =>
-      //{
-      //  Console.WriteLine(result);
-      //})
-      //.Send();
-
-      // Удаление продукта
-      //AppliedHttpClient.AppliedHtttpClient.Delete($"https://www.onlinetool.in/api/products/{product.id}")
-      //.OnSuccess(result =>
-      //{
-      //  testResult = result;
-      //}).Send();
-
-      //AppliedHttpClient.AppliedHtttpClient.Get("https://www.onlinetool.in/api/products/")
-      //.BodyJson(content)
-      //.OnSuccess((heders, result) =>
-      //{
-      //  using (StreamReader sr = new StreamReader(result))
-      //  {
-      //    Console.WriteLine(sr.ReadToEnd());
-      //  }
-      //})
-      //.OnFail(result =>
-      //{
-      //  Console.WriteLine(result.Message);
-      //})
-      //.Send();
+      // Ответ с кодом ошибки можно получить и без исключения:
+      using (var response = AppliedHttpClient.AppliedHttpClient.Get($"{baseUrl}/posts/9999999")
+        .WithoutThrowOnNonSuccessStatusCode()
+        .Send())
+      {
+        Console.WriteLine($"No-throw mode status: {response.StatusCode}, IsSuccess: {response.IsSuccessStatusCode}");
+      }
     }
   }
 }

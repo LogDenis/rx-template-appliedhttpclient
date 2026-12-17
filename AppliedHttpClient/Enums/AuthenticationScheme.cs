@@ -1,4 +1,4 @@
-﻿namespace AppliedHttpClient.Enums
+namespace AppliedHttpClient.Enums
 {
   /// <summary>
   /// Схемы аутентификации.
