@@ -225,8 +225,8 @@ namespace AppliedHttpClient.Tests
         {
           Assert.Contains("name=\"first\"", receivedBody);
           Assert.Contains("name=\"second\"", receivedBody);
-          Assert.Contains("first-" , receivedBody); // filename part
-          Assert.Contains("second-", receivedBody);
+          Assert.Contains("filename=\"" + Path.GetFileName(file1) + "\"", receivedBody); // filename part
+          Assert.Contains("filename=\"" + Path.GetFileName(file2) + "\"", receivedBody);
         }
       }
       finally
