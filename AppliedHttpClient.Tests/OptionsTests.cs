@@ -24,14 +24,35 @@ namespace AppliedHttpClient.Tests
         TestServer.WriteResponse(ctx, 200, "too late");
       }))
       {
-        var ex = Assert.Throws<AggregateException>(() =>
+        var ex = Assert.Throws<AppliedException>(() =>
           AppliedHttpClient.Get(server.Url()).Timeout(TimeSpan.FromMilliseconds(300)).Send());
 
-        // Синхронная обертка Send() пробрасывает ошибку как AggregateException
-        // (GetAwaiter().GetResult() из Task), внутри — транспортная ошибка/отмена.
-        Exception actual = ex.Flatten().InnerException;
-        Assert.True(actual is HttpRequestException || actual is OperationCanceledException
-          || actual is AppliedException, $"Неожиданный тип: {actual.GetType()}");
+        // Синхронная обертка Send() пробрасывает AppliedException, внутри — транспортная ошибка таймаута.
+        Assert.Null(ex.StatusCode);
+        Assert.True(ex.InnerException is HttpRequestException
+          || ex.InnerException is OperationCanceledException,
+          $"Неожиданный внутренний тип: {ex.InnerException?.GetType()}");
+      }
+    }
+
+    [Fact]
+    public async Task Timeout_Expires_Async_ThrowsAppliedException()
+    {
+      using (var server = new TestServer(ctx =>
+      {
+        Thread.Sleep(3000);
+        TestServer.WriteResponse(ctx, 200, "too late");
+      }))
+      {
+        var applied = await Assert.ThrowsAsync<AppliedException>(() =>
+          AppliedHttpClient.Get(server.Url())
+            .Timeout(TimeSpan.FromMilliseconds(300))
+            .SendAsync());
+
+        Assert.Null(applied.StatusCode);
+        Assert.True(applied.InnerException is HttpRequestException
+          || applied.InnerException is OperationCanceledException,
+          $"Неожиданный внутренний тип: {applied.InnerException?.GetType()}");
       }
     }
 

@@ -158,7 +158,17 @@ namespace AppliedHttpClient.Builder
     /// <returns>Прикладной ответ.</returns>
     public AppliedResponse Send()
     {
-      return SendAsync(CancellationToken.None).GetAwaiter().GetResult();
+      try
+      {
+        return SendAsync(CancellationToken.None).GetAwaiter().GetResult();
+      }
+      catch (AggregateException ex) when (ex.InnerException != null)
+      {
+        // Синхронная обертка не должна "светить" AggregateException:
+        // разворачиваем в исходное исключение (AppliedException / OperationCanceledException и т.п.).
+        var flattened = ex.Flatten();
+        throw flattened.InnerExceptions.Count == 1 ? flattened.InnerException : flattened;
+      }
     }
 
     /// <summary>
@@ -251,7 +261,15 @@ namespace AppliedHttpClient.Builder
             // Готовое исключение с сохраненными данными ответа пробрасываем наверх как есть.
             throw;
           }
-          catch (Exception ex) when (!(ex is OperationCanceledException) || !cancellationToken.IsCancellationRequested)
+          catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+          {
+            // Явная отмена вызывающей стороной не является ошибкой транспорта:
+            // пробрасываем отмену как есть, без обертывания в AppliedException.
+            stopwatch.Stop();
+            Log(stopwatch.Elapsed, -1, "Отменено токеном отмены.");
+            throw;
+          }
+          catch (Exception ex)
           {
             lastException = ex;
           }
@@ -266,7 +284,8 @@ namespace AppliedHttpClient.Builder
       Log(stopwatch.Elapsed, -1, lastException?.Message);
 
       throw new AppliedException(
-        string.Format("Запрос {0} {1} выполнен с ошибкой после {2} попыток.", Method.Method, BuildUrl(), retries + 1),
+        string.Format("Запрос {0} {1} выполнен с ошибкой после {2} попыток: {3}",
+          Method.Method, BuildUrl(), retries + 1, lastException?.Message),
         response: null,
         innerException: lastException);
     }
