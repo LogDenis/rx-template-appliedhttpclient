@@ -22,9 +22,11 @@
          любой переключатель в кавычках он принимает за путь к assembly (ошибка "Failed to load assembly /debug-").
          Поэтому все /switch пишем БЕЗ кавычек, а кавычки — только вокруг путей к файлам.
          ВАЖНО 2: /out тоже без кавычек -> путь не должен содержать пробелов, поэтому используем короткий obj-путь проекта. -->
-    <!-- ВАЖНО 3: ILRepack.exe понимает выключение debug-инфо ТОЛЬКО как "/debug:false" (или /debug+).
-         Наивариант "/debug-" его парсер принимает за имя файла -> "Failed to load assembly /debug-". -->
-    <Exec Command="&quot;$(ILRepackExe)&quot; /parallel /target:library /debug:false /norepackres /out:$(MergedDll) &quot;$(TargetPath)&quot; &quot;$(NJsonPath)&quot;" WorkingDirectory="$(MSBuildProjectDirectory)" />
+    <!-- ВАЖНО 3: у ILRepack.exe СОВСЕМ нет переключателя /debug (ни /debug-, ни /debug:false):
+         парсер считает, что после двоеточия идёт путь к файлу, и падает с
+         "Failed to load assembly /debug:false". Отладочная информация в Release всё равно
+         не генерируется (нет .pdb), поэтому просто не передаём этот флаг. -->
+    <Exec Command="&quot;$(ILRepackExe)&quot; /parallel /target:library /norepackres /out:$(MergedDll) &quot;$(TargetPath)&quot; &quot;$(NJsonPath)&quot;" WorkingDirectory="$(MSBuildProjectDirectory)" />
     <Copy SourceFiles="$(MergedDll)" DestinationFiles="$(TargetPath)" OverwriteReadOnlyFiles="true" />
     <Delete Files="$(MergedDll)" />
     <Message Importance="high" Text="ILRepack OK: Newtonsoft.Json merged into $(TargetFileName). Single self-contained DLL ready." />
