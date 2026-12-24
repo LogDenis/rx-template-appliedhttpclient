@@ -25,8 +25,15 @@
     <!-- ВАЖНО 3: у ILRepack.exe СОВСЕМ нет переключателя /debug (ни /debug-, ни /debug:false):
          парсер считает, что после двоеточия идёт путь к файлу, и падает с
          "Failed to load assembly /debug:false". Отладочная информация в Release всё равно
-         не генерируется (нет .pdb), поэтому просто не передаём этот флаг. -->
-    <Exec Command="&quot;$(ILRepackExe)&quot; /parallel /target:library /norepackres /out:$(MergedDll) &quot;$(TargetPath)&quot; &quot;$(NJsonPath)&quot;" WorkingDirectory="$(MSBuildProjectDirectory)" />
+         не генерируется (нет .pdb), поэтому просто не передаём этот флаг.
+    -->
+    <!-- ВАЖНО 4: /internalize прячет все типы Newtonsoft.Json во ВНУТРЕННИЕ типы итоговой DLL.
+         Это решает конфликт CS0433 ("Тип JsonConverter существует как в AppliedHttpClient.merged,
+         так и в Newtonsoft.Json"): если в проекте/платформе есть своя Newtonsoft.Json, компилятор
+         и рантайм больше не видят дубли — наружу торчат только наши типы.
+         /internalize:* + allowDuplicate делает исключение для самой основной assembly (не требуется,
+         т.к. internalize применяется только к зависимостям). -->
+    <Exec Command="&quot;$(ILRepackExe)&quot; /parallel /target:library /norepackres /internalize /out:$(MergedDll) &quot;$(TargetPath)&quot; &quot;$(NJsonPath)&quot;" WorkingDirectory="$(MSBuildProjectDirectory)" />
     <Copy SourceFiles="$(MergedDll)" DestinationFiles="$(TargetPath)" OverwriteReadOnlyFiles="true" />
     <Delete Files="$(MergedDll)" />
     <Message Importance="high" Text="ILRepack OK: Newtonsoft.Json merged into $(TargetFileName). Single self-contained DLL ready." />
