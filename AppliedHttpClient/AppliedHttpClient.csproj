@@ -1,7 +1,46 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
     <TargetFramework>netstandard2.0</TargetFramework>
+    <LangVersion>7.3</LangVersion>
   </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Newtonsoft.Json нужен на этапе компиляции; в Release он дополнительно вшивается в DLL через ILRepack -->
+    <PackageReference Include="Newtonsoft.Json" Version="13.0.3" />
+    <!-- ILRepack: утилита сшивки assembly (запускается только на Windows, см. таргет ниже) -->
+    <PackageReference Include="ILRepack" Version="2.0.18" PrivateAssets="all" Condition="'$(OS)' == 'Windows_NT'" />
+  </ItemGroup>
+
+  <Target Name="ILRepackMerge" AfterTargets="Build" Condition="'$(Configuration)' == 'Release' AND '$(OS)' == 'Windows_NT'">
+    <PropertyGroup>
+      <NJsonPath>$(NuGetPackageRoot)newtonsoft.json\13.0.3\lib\netstandard2.0\Newtonsoft.Json.dll</NJsonPath>
+      <ILRepackExe>$(NuGetPackageRoot)ilrepack\2.0.18\tools\ILRepack.exe</ILRepackExe>
+      <MergedDll>$(MSBuildProjectDirectory)\obj\AppliedHttpClient.merged.dll</MergedDll>
+    </PropertyGroup>
+    <!-- ВАЖНО 1: у ILRepack.exe свой парсер аргументов (не CommandLineToArgvW):
+         любой переключатель в кавычках он принимает за путь к assembly (ошибка "Failed to load assembly /debug-").
+         Поэтому все /switch пишем БЕЗ кавычек, а кавычки — только вокруг путей к файлам.
+         ВАЖНО 2: /out тоже без кавычек -> путь не должен содержать пробелов, поэтому используем короткий obj-путь проекта. -->
+    <!-- ВАЖНО 3: у ILRepack.exe СОВСЕМ нет переключателя /debug (ни /debug-, ни /debug:false):
+         парсер считает, что после двоеточия идёт путь к файлу, и падает с
+         "Failed to load assembly /debug:false". Отладочная информация в Release всё равно
+         не генерируется (нет .pdb), поэтому просто не передаём этот флаг.
+    -->
+    <!-- ВАЖНО 4: /internalize прячет все типы Newtonsoft.Json во ВНУТРЕННИЕ типы итоговой DLL.
+         Это решает конфликт CS0433 ("Тип JsonConverter существует как в AppliedHttpClient.merged,
+         так и в Newtonsoft.Json"): если в проекте/платформе есть своя Newtonsoft.Json, компилятор
+         и рантайм больше не видят дубли — наружу торчат только наши типы.
+         /internalize:* + allowDuplicate делает исключение для самой основной assembly (не требуется,
+         т.к. internalize применяется только к зависимостям). -->
+    <Exec Command="&quot;$(ILRepackExe)&quot; /parallel /target:library /norepackres /internalize /out:$(MergedDll) &quot;$(TargetPath)&quot; &quot;$(NJsonPath)&quot;" WorkingDirectory="$(MSBuildProjectDirectory)" />
+    <Copy SourceFiles="$(MergedDll)" DestinationFiles="$(TargetPath)" OverwriteReadOnlyFiles="true" />
+    <Delete Files="$(MergedDll)" />
+    <Message Importance="high" Text="ILRepack OK: Newtonsoft.Json merged into $(TargetFileName). Single self-contained DLL ready." />
+  </Target>
+
+  <Target Name="ILRepackSkipNotice" AfterTargets="Build" Condition="'$(Configuration)' == 'Release' AND '$(OS)' != 'Windows_NT'">
+    <Message Importance="high" Text="ILRepack skipped on non-Windows host. Build Release on Windows to get the merged single DLL." />
+  </Target>
 
 </Project>
