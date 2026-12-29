@@ -14,10 +14,9 @@ dotnet build AppliedHttpClient\AppliedHttpClient.csproj -c Release
 Готовый файл: `bin\Release\netstandard2.0\AppliedHttpClient.dll`. Newtonsoft.Json вшивается
 внутрь (типы скрываются через `/internalize`, чтобы не конфликтовать с Newtonsoft.Json платформы).
 
-> **Важно:** сшивка ILRepack выполняется только при сборке **на Windows** (см. условия таргета
-> в csproj). При сборке на Linux/macOS получится DLL с внешней зависимостью Newtonsoft.Json 13.0.3 —
-> её придётся поставлять вместе с библиотекой. Для кроссплатформенной сшивки можно заменить
-> пакет `ILRepack` на `ILRepack.Lib.MSBuild.Task`.
+> Сборка единой DLL работает на Windows, Linux и macOS: сшивку в Release выполняет
+> кроссплатформенная MSBuild-задача `ILRepack.Lib.MSBuild.Task`. В Debug сшивка не выполняется —
+> рядом с библиотекой остаётся внешний `Newtonsoft.Json.dll` (в таком виде прогоняются и тесты).
 
 ### Вариант 2: NuGet пакет
 
@@ -253,7 +252,7 @@ AppliedHttpClient/
 │   ├── RequestBuilder.Headers.cs   # Заголовки и query
 │   └── RequestBuilder.Options.cs   # Опции выполнения
 ├── Enums/                          # HttpMethod, ContentType, AuthenticationScheme
-└── Infastructure/
+└── Infrastructure/
     ├── AppliedResponse.cs          # Ответ
     ├── AppliedException.cs         # Исключение
     ├── HttpClientFactory.cs        # Кэш HttpClient
