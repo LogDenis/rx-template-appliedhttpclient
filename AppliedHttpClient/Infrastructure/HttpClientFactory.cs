@@ -133,18 +133,33 @@ namespace AppliedHttpClient.Infastructure
 
         if (configuration.AllowInsecureCertificates)
         {
-#if NETFRAMEWORK || NETSTANDARD2_0
-          ServicePointManager.ServerCertificateValidationCallback +=
-            (sender, certificate, chain, sslPolicyErrors) => true;
-#else
-          handler.ServerCertificateCustomValidationCallback =
-            HttpClientHandler.DangerousAcceptAnyServerCertificateValidator;
-#endif
+          try
+          {
+            // .NET Core / .NET 5+: колбэк действует только на этот handler и не влияет
+            // на другие HTTP-клиенты процесса. Выбор делается в рантайме: сборка под
+            // netstandard2.0 исполняется и на .NET Framework, и на современных .NET.
+            // Лямбда, а не DangerousAcceptAnyServerCertificateValidator:
+            // этого хелпера нет в API surface netstandard2.0 (CS0117).
+            handler.ServerCertificateCustomValidationCallback =
+            (message, certificate, chain, sslPolicyErrors) => true;
+          }
+          catch (PlatformNotSupportedException)
+          {
+            // .NET Framework не поддерживает per-handler колбэк. Глобальный
+            // ServicePointManager-колбэк намеренно НЕ включаем: он отключил бы проверку
+            // сертификатов для всего процесса (всех интеграций решения Directum RX).
+            throw new PlatformNotSupportedException(
+            "AllowInsecureCertificates не поддерживается на .NET Framework: глобальное отключение " +
+            "проверки сертификатов небезопасно. Добавьте сертификат сервиса в доверенные корневые " +
+            "центры сертификации на машине.");
+          }
         }
 
         client = new HttpClient(handler)
         {
-          Timeout = DefaultTimeout
+          // Таймаут задаётся на каждую попытку через CancellationTokenSource в RequestBuilder:
+          // фиксированный HttpClient.Timeout не позволил бы увеличить таймаут отдельного запроса.
+          Timeout = System.Threading.Timeout.InfiniteTimeSpan
         };
 
         clients.Add(configuration.CacheKey, client);

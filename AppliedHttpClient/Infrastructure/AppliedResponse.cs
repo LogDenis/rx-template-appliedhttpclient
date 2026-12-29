@@ -163,7 +163,7 @@ namespace AppliedHttpClient.Infastructure
       using (var stream = Response)
       using (var reader = new StreamReader(stream, Encoding.UTF8))
       {
-        return await reader.ReadToEndAsync();
+        return await reader.ReadToEndAsync().ConfigureAwait(false);
       }
     }
 
@@ -193,7 +193,7 @@ namespace AppliedHttpClient.Infastructure
     /// <returns>Задача, результатом которой является десериализованный объект.</returns>
     public async Task<T> JsonAsync<T>()
     {
-      string json = await ReadAsStringAsync();
+      string json = await ReadAsStringAsync().ConfigureAwait(false);
 
       return JsonProvider.Deserialize<T>(json);
     }
@@ -206,7 +206,7 @@ namespace AppliedHttpClient.Infastructure
     {
       using (var fileStream = File.Create(path))
       {
-        await Response.CopyToAsync(fileStream);
+        await Response.CopyToAsync(fileStream).ConfigureAwait(false);
       }
     }
 
@@ -228,7 +228,7 @@ namespace AppliedHttpClient.Infastructure
     {
       if (body == null && httpResponseMessage.Content != null)
       {
-        body = await httpResponseMessage.Content.ReadAsByteArrayAsync();
+        body = await httpResponseMessage.Content.ReadAsByteArrayAsync().ConfigureAwait(false);
       }
     }
 

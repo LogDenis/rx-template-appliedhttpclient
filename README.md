@@ -1,20 +1,27 @@
 # AppliedHttpClient
 
-Библиотека для работы с HTTP-запросами к REST API и SOAP сервисам. Переписана на `HttpClient` с поддержкой async/await, retry-политики, типизированного JSON и сборки единой DLL через ILRepack.
+Библиотека для работы с HTTP-запросами к REST API и SOAP сервисам. Построена на `HttpClient`
+с поддержкой async/await, retry-политики, типизированного JSON и сборки единой DLL через ILRepack.
 
 ## Установка
 
 ### Вариант 1: Сборка единой DLL (рекомендуется для Directum RX)
 
-```powershell
+```
 dotnet build AppliedHttpClient\AppliedHttpClient.csproj -c Release
 ```
 
-Готовый файл будет в `bin\Release\netstandard2.0\AppliedHttpClient.dll` (~700 КБ). Зависимости уже внутри — просто скопируйте его в папку решений Directum RX.
+Готовый файл: `bin\Release\netstandard2.0\AppliedHttpClient.dll`. Newtonsoft.Json вшивается
+внутрь (типы скрываются через `/internalize`, чтобы не конфликтовать с Newtonsoft.Json платформы).
+
+> **Важно:** сшивка ILRepack выполняется только при сборке **на Windows** (см. условия таргета
+> в csproj). При сборке на Linux/macOS получится DLL с внешней зависимостью Newtonsoft.Json 13.0.3 —
+> её придётся поставлять вместе с библиотекой. Для кроссплатформенной сшивки можно заменить
+> пакет `ILRepack` на `ILRepack.Lib.MSBuild.Task`.
 
 ### Вариант 2: NuGet пакет
 
-```bash
+```
 dotnet pack AppliedHttpClient/AppliedHttpClient.csproj -c Release
 ```
 
@@ -24,117 +31,94 @@ dotnet pack AppliedHttpClient/AppliedHttpClient.csproj -c Release
 using AppliedHttpClient;
 
 // GET запрос с типизированным ответом
-var user = await AppliedHttpClient.Get("https://api.example.com/users/1")
-    .SendAsync<User>();
+var user = await Http.Get("https://api.example.com/users/1").SendAsync<User>();
 
 // POST с JSON телом
-var response = await AppliedHttpClient.Post("https://api.example.com/users")
+using (var response = await Http.Post("https://api.example.com/users")
     .BodyJson(new { Name = "Ivan", Age = 30 })
-    .AuthBasic("admin", "password")
-    .SendAsync();
-
-Console.WriteLine($"Status: {response.StatusCode}");
-Console.WriteLine($"Body: {response.Body}");
+    .Basic("admin", "password")
+    .SendAsync())
+{
+    Console.WriteLine($"Status: {response.StatusCode}");
+    Console.WriteLine($"Body: {response.ReadAsString()}");
+}
 ```
+
+> **Directum RX:** имя класса `AppliedHttpClient` совпадает с корневым namespace, поэтому
+> из прикладного кода вызывайте короткий фасад `Http` (как в примерах) либо добавьте алиас:
+> `using Http = AppliedHttpClient.AppliedHttpClient;`.
 
 ## Основные возможности
 
 ### HTTP методы
 
-Все стандартные методы доступны как статические методы фасада:
-
 ```csharp
-AppliedHttpClient.Get(url);
-AppliedHttpClient.Post(url);
-AppliedHttpClient.Put(url);
-AppliedHttpClient.Patch(url);
-AppliedHttpClient.Delete(url);
-AppliedHttpClient.Head(url);
-AppliedHttpClient.Options(url);
-AppliedHttpClient.Send(method, url); // произвольный метод
+Http.Get(url); Http.Post(url); Http.Put(url); Http.Patch(url);
+Http.Delete(url); Http.Head(url); Http.Options(url);
+Http.Send("REPORT", url);                       // произвольный метод
+Http.Request(AppliedHttpClient.Enums.HttpMethod.Put, url);
+Http.Url("https://api.example.com/v1", "/posts/1"); // склейка базового адреса и пути
 ```
 
 ### Асинхронность
 
-Каждый билдер поддерживает синхронный и асинхронный запуск:
-
 ```csharp
-// Синхронно (для совместимости с Directum RX)
-var response = AppliedHttpClient.Get(url).Send();
-
-// Асинхронно
-var response = await AppliedHttpClient.Get(url).SendAsync();
-
-// С токеном отмены
-var response = await AppliedHttpClient.Get(url).SendAsync(cancellationToken);
+using (var response = Http.Get(url).Send()) { }            // синхронно (для серверного кода RX)
+using (var response = await Http.Get(url).SendAsync()) { } // асинхронно
+var user = await Http.Get(url).SendAsync<User>(cancellationToken); // с токеном отмены
 ```
+
+> Синхронный `Send()` не вызывайте из UI-потока настольного клиента — используйте `SendAsync()`.
 
 ### Типизированный JSON
 
 ```csharp
-public class User 
+var user = await Http.Get(url).SendAsync<User>();   // отправить и сразу десериализовать
+var user2 = Http.Get(url).Send<User>();             // синхронный вариант
+
+using (var response = await Http.Get(url).SendAsync())
 {
-    public string Name { get; set; }
-    public int Age { get; set; }
+    var user3 = response.Json<User>();              // или разбор готового ответа
 }
-
-// Отправка и получение объекта напрямую
-var user = await AppliedHttpClient.Get("https://api.example.com/users/1")
-    .SendAsync<User>();
-
-// Или разбор готового ответа
-var response = await AppliedHttpClient.Get("https://api.example.com/users/1").SendAsync();
-var user = response.Json<User>();
 ```
+
+Сериализация настраивается через `JsonProvider.SerializeFunc` / `JsonProvider.DeserializeFunc`
+(по умолчанию Newtonsoft.Json, `NullValueHandling.Ignore`).
 
 ### Аутентификация
 
 ```csharp
-// Bearer token
 request.Bearer("eyJhbGciOiJIUzI1NiIs...");
-
-// Basic auth
 request.Basic("username", "password");
-
-// API Key в заголовке
-request.ApiKey("X-API-Key", "secret-key");
-
-// Windows credentials (NTLM)
-request.WindowsCredentials("domain", "user", "pass");
+request.Ntlm("user", "pass", "domain");   // NTLM/Kerberos сетевые учётные данные
+request.DefaultCredentials();             // учётные данные текущего пользователя Windows
 ```
 
 ### Тело запроса
 
 ```csharp
-// JSON объект (сериализация через Newtonsoft.Json)
-request.BodyJson(new { Id = 1, Name = "Test" });
-
-// XML
+request.BodyJson(new { Id = 1, Name = "Test" });   // объект (сериализация один раз при построении)
+request.BodyJson("{\"Id\":1}");                    // готовая JSON строка
 request.BodyXml("<root><item>value</item></root>");
-
-// Текст / байты / поток
 request.BodyText("plain text content");
 request.BodyBytes(fileBytes);
-request.BodyStream(stream);
-
-// Form URL-encoded
-request.BodyForm(new Dictionary<string, string> 
-{ 
-    ["key"] = "value",
-    ["name"] = "Ivan" 
-});
-
-// Multipart upload
-request.Upload("file", @"C:\path\to\file.pdf");
-request.Upload("document", stream, "application/pdf", "report.pdf");
+request.BodyStream(stream);                        // см. примечание ниже
+request.BodyForm(new Dictionary<string, string> { ["key"] = "value" });
+request.Upload(@"C:\path\to\file.pdf", "file");    // multipart: сначала путь, потом имя поля
+request.Upload(@"C:\path\to\file.pdf", "file", "report.pdf");
+request.Upload(new Dictionary<string, string> { ["avatar"] = avatarPath, ["doc"] = docPath });
 ```
+
+Тело пересоздаётся на каждую retry-попытку: файлы открываются заново, перематываемый поток
+перематывается на исходную позицию, неперематываемый при включённых повторах однократно
+буферизуется в память. `BodyStream` не освобождает переданный поток — им владеет вызывающая сторона.
 
 ### Параметры и заголовки
 
 ```csharp
-AppliedHttpClient.Get("https://api.example.com/search")
-    .QueryParam("q", "httpClient")
-    .QueryParam("page", 1)
+Http.Get("https://api.example.com/search")
+    .Query("q", "httpClient")
+    .Query("page", "2")
     .Header("Accept", "application/json")
     .Headers(new Dictionary<string, string> { ["X-Custom"] = "value" })
     .Send();
@@ -143,98 +127,115 @@ AppliedHttpClient.Get("https://api.example.com/search")
 ### Настройки запроса
 
 ```csharp
-AppliedHttpClient.Get(url)
-    .Timeout(TimeSpan.FromSeconds(30))
-    .Retry(maxAttempts: 3, initialDelayMs: 100)          // экспоненциальный backoff
-    .WithoutThrowOnNonSuccessStatusCode()                // не бросать исключение при 4xx/5xx
-    .AllowInsecureRedirects()                            // разрешить http->https редиректы
-    .DisableSslValidation()                              // игнорировать ошибки сертификатов (только dev!)
-    .UseProxy("http://proxy:8080")                       // прокси сервер
-    .EnableCookies()                                     // хранить cookies между запросами
-    .LogRequest(response => Console.WriteLine(response.Body))  // логирование
+Http.Get(url)
+    .Timeout(TimeSpan.FromMinutes(5))     // таймаут на каждую попытку; может быть больше глобального
+    .WithRetries(3, TimeSpan.FromMilliseconds(100)) // экспоненциальный backoff: 100, 200, 400 мс...
+    .WithoutThrowOnNonSuccessStatusCode() // не бросать исключение при 4xx/5xx
+    .WithoutAutoRedirect()                // отключить переадресации 3xx
+    .AllowInsecureCertificates()          // только dev/доверенные внутренние сервисы, см. ниже
+    .Proxy("http://proxy:8080")
+    .Cookies(cookieContainer)             // сессия между запросами
     .Send();
 ```
+
+Retry выполняется для транспортных ошибок и кодов из `AppliedDefaults.RetryStatusCodes`
+(по умолчанию 408, 429, 500, 502, 503, 504). Таймаут отсчитывается на каждую попытку отдельно.
+
+> **AllowInsecureCertificates:** на .NET Core / .NET 5+ отключает проверку сертификата только
+> для клиента библиотеки. На .NET Framework опция недоступна (бросается
+> `PlatformNotSupportedException`): глобальное отключение проверки сертификатов затронуло бы
+> весь процесс RX. Добавьте сертификат сервиса в доверенные корневые на машине
+> (в Docker-контейнере Linux: положить CA в `/usr/local/share/ca-certificates` и выполнить
+> `update-ca-certificates`).
 
 ### Глобальные настройки
 
 ```csharp
-// Применяются ко всем новым запросам по умолчанию
-AppliedDefaults.DefaultTimeout = TimeSpan.FromSeconds(60);
-AppliedDefaults.DefaultRetryCount = 3;
-AppliedDefaults.DefaultUserAgent = "MyApp/2.0";
+AppliedDefaults.Timeout = TimeSpan.FromSeconds(60);   // таймаут по умолчанию (3 минуты)
+AppliedDefaults.Retries = 3;                          // повторы по умолчанию (0)
+AppliedDefaults.RetryBaseDelay = TimeSpan.FromSeconds(1);
+AppliedDefaults.UserAgent = "MyApp/2.0";
+AppliedDefaults.DefaultHeaders["X-Api-Version"] = "2";
+AppliedDefaults.Logger = (method, url, status, elapsed, error) =>
+    Logger.DebugFormat("{0} {1}: {2} за {3} мс", method, url, status, elapsed.TotalMilliseconds);
 ```
 
-## Обработка ошибок
+Значения `AppliedDefaults` читаются в момент построения/отправки каждого запроса.
+Не выводите в лог URL с секретами в query-параметрах.
 
-Библиотека выбрасывает `AppliedException` при HTTP ошибках (если не включён `WithoutThrowOnNonSuccessStatusCode`) или транспортных сбоях:
+## Обработка ошибок
 
 ```csharp
 try
 {
-    var result = await AppliedHttpClient.Post(url).BodyJson(data).SendAsync<Response>();
+    var result = await Http.Post(url).BodyJson(data).SendAsync<Response>();
 }
 catch (AppliedException ex)
 {
-    Console.WriteLine($"HTTP Error: {ex.StatusCode}");
-    Console.WriteLine($"Error Body: {ex.ErrorBody}");       // тело ответа с ошибкой
-    Console.WriteLine($"Response: {ex.Response?.Body}");
-}
-catch (Exception ex)
-{
-    Console.WriteLine($"Network error: {ex.Message}");
+    Console.WriteLine($"HTTP Error: {(int?)ex.StatusCode}");
+    Console.WriteLine($"Error Body: {ex.ErrorBody}");   // тело ответа с ошибкой
+    Console.WriteLine($"Response: {ex.Response?.ReadAsString()}");
 }
 ```
+
+`StatusCode` и `ErrorBody` считываются сразу при создании исключения и доступны всегда.
+При транспортном сбое (таймаут, недоступный хост) `Response`/`StatusCode` равны `null`,
+причина — в `InnerException`. Явная отмена токеном пробрасывается как `OperationCanceledException`.
 
 ## Работа с ответом
 
 ```csharp
-var response = await AppliedHttpClient.Get(url).SendAsync();
+using (var response = await Http.Get(url).SendAsync())
+{
+    HttpStatusCode status = response.StatusCode;
+    bool ok = response.IsSuccessStatusCode;
+    string contentType = response.ContentType;
+    string header = response.GetHeader("Content-Type");
 
-// Статус и заголовки
-int status = response.StatusCode;
-bool ok = response.IsSuccessStatusCode;
-string header = response.Headers["Content-Type"];
-
-// Тело
-string body = response.Body;
-byte[] bytes = response.BodyBytes;
-T obj = response.Json<T>();                    // десериализация JSON
-response.SaveTo(@"C:\downloads\file.bin");     // сохранение в файл
+    string body = response.ReadAsString();          // или await response.ReadAsStringAsync()
+    byte[] bytes = response.BodyBytes;
+    User obj = response.Json<User>();               // или await response.JsonAsync<User>()
+    long length = response.ContentLength;
+    response.SaveToFile(@"C:\downloads\file.bin");  // или await response.SaveAsFileAsync(path)
+}
 ```
+
+Тело ответа буферизуется в память при первом обращении; для очень больших ответов учитывайте расход памяти.
 
 ## Примеры использования
 
 ### Загрузка файла с retry
 
 ```csharp
-var data = await AppliedHttpClient.Get("https://example.com/large-file.zip")
+using (var response = await Http.Get("https://example.com/large-file.zip")
     .Timeout(TimeSpan.FromMinutes(5))
-    .Retry(3, 1000)
-    .SendAsync();
-
-data.SaveTo(@"C:\temp\file.zip");
+    .WithRetries(3, TimeSpan.FromSeconds(1))
+    .SendAsync())
+{
+    response.SaveToFile(@"C:\temp\file.zip");
+}
 ```
 
 ### SOAP запрос
 
 ```csharp
-var soapEnvelope = "<?xml version=\"1.0\"?><soap:Envelope>...</soap:Envelope>";
-
-var response = await AppliedHttpClient.Post("https://service.svc/endpoint")
+var response = await Http.Post("https://service.svc/endpoint")
     .BodyXml(soapEnvelope)
     .Header("SOAPAction", "\"urn:GetData\"")
-    .ContentType("text/xml; charset=utf-8")
+    .Header("Content-Type", "text/xml; charset=utf-8")
     .SendAsync();
 ```
 
 ### Загрузка нескольких файлов
 
 ```csharp
-await AppliedHttpClient.Post("https://api.example.com/upload")
+await Http.Post("https://api.example.com/upload")
     .Bearer(token)
-    .Upload("avatar", avatarStream, "image/png", "avatar.png")
-    .Upload("document", docStream, "application/pdf", "doc.pdf")
-    .Field("description", "Profile update")
+    .Upload(new Dictionary<string, string>
+    {
+        ["avatar"] = @"C:\temp\avatar.png",
+        ["document"] = @"C:\temp\doc.pdf"
+    })
     .SendAsync();
 ```
 
@@ -242,37 +243,40 @@ await AppliedHttpClient.Post("https://api.example.com/upload")
 
 ```
 AppliedHttpClient/
-├── AppliedHttpClient.cs      # Фасад (static methods)
-├── RequestBuilder.cs         # Fluent builder
-├── RequestBuilder.Body.cs    # Методы тела запроса
-├── AppliedResponse.cs        # Ответ
-├── AppliedException.cs       # Исключение
-├── AppliedDefaults.cs        # Глобальные настройки
-└── JsonProvider.cs           # Абстракция JSON сериализации
+├── AppliedHttpClient.cs            # Фасад (static methods)
+├── Http.cs                         # Короткий фасад без коллизии с namespace
+├── AppliedDefaults.cs              # Глобальные настройки
+├── Builder/
+│   ├── RequestBuilder.cs           # Отправка, retry, таймаут
+│   ├── RequestBuilder.Body.cs      # Тело запроса (фабрики контента)
+│   ├── RequestBuilder.Auth.cs      # Аутентификация
+│   ├── RequestBuilder.Headers.cs   # Заголовки и query
+│   └── RequestBuilder.Options.cs   # Опции выполнения
+├── Enums/                          # HttpMethod, ContentType, AuthenticationScheme
+└── Infastructure/
+    ├── AppliedResponse.cs          # Ответ
+    ├── AppliedException.cs         # Исключение
+    ├── HttpClientFactory.cs        # Кэш HttpClient
+    ├── JsonProvider.cs             # Абстракция JSON сериализации
+    └── NonDisposingStream.cs       # Обёртка потока для retry
 ```
 
 ## Совместимость
 
-- **Directum RX**: Все версии (netstandard2.0, работает с .NET Framework 4.6.1+)
-- **.NET Core / .NET 5+**: Полная поддержка async/await
-- **Unity / Xamarin**: Требуется проверка SSL настроек
+- **Directum RX**: 4.0 и выше (netstandard2.0, .NET Framework 4.6.1+ / современные .NET)
+- **.NET Core / .NET 5+**: полная поддержка async/await
 
 ## Тесты
 
 Интеграционные тесты используют локальный HTTP сервер (HttpListener):
 
-```bash
+```
 dotnet test AppliedHttpClient.Tests
 ```
 
-Покрытие: базовые операции, авторизация, типы тела, retry, таймауты, multipart, все HTTP методы.
+Покрытие: базовые операции, авторизация, типы тела, retry (включая запросы с телом),
+таймауты, multipart, все HTTP методы.
 
 ## Лицензия
 
-### B. Копирование репозитория в систему контроля версий.
-Рекомендуемый вариант для проектов внедрения.
-1. В системе контроля версий с поддержкой git создать новый репозиторий.
-2. Склонировать репозиторий rx-template-appliedhttpclient в папку с ключом --mirror.
-3. Перейти в папку из п. 2.
-4. Импортировать клонированный репозиторий в систему контроля версий командой:
-git push –mirror <Адрес репозитория из п. 1>
+MIT — см. файл [LICENSE](LICENSE).

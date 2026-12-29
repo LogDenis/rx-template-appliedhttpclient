@@ -37,9 +37,11 @@ namespace AppliedHttpClient.Builder
     private readonly List<KeyValuePair<string, string>> queryParameters = new List<KeyValuePair<string, string>>();
 
     /// <summary>
-    /// Содержимое тела запроса.
+    /// Фабрика содержимого тела запроса. Вызывается на КАЖДУЮ попытку отправки:
+    /// HttpRequestMessage.Dispose() освобождает и Content, поэтому переиспользовать
+    /// один экземпляр HttpContent между повторными попытками нельзя.
     /// </summary>
-    private HttpContent content;
+    private Func<HttpContent> contentFactory;
 
     /// <summary>
     /// Сетевые учетные данные (NTLM и т.п.).
@@ -197,6 +199,10 @@ namespace AppliedHttpClient.Builder
       }
 
       HttpClient client = HttpClientFactory.GetClient(BuildClientConfiguration());
+      // Таймаут применяется к каждой попытке через связанный CTS. Значение по умолчанию
+      // читается в момент отправки: client.Timeout = InfiniteTimeSpan (см. HttpClientFactory),
+      // поэтому таймаут запроса может быть как меньше, так и больше глобального значения.
+      TimeSpan effectiveTimeout = timeout ?? AppliedDefaults.Timeout;
 
       Exception lastException = null;
       var stopwatch = Stopwatch.StartNew();
@@ -210,20 +216,21 @@ namespace AppliedHttpClient.Builder
             retryBaseDelay.TotalMilliseconds * Math.Pow(2, attempt - 1),
             AppliedDefaults.RetryMaxDelay.TotalMilliseconds);
 
-          await Task.Delay(TimeSpan.FromMilliseconds(delayMs), cancellationToken);
+          await Task.Delay(TimeSpan.FromMilliseconds(delayMs), cancellationToken).ConfigureAwait(false);
         }
 
         using (var requestMessage = BuildRequestMessage())
         {
-          CancellationTokenSource linkedCts = timeout.HasValue
-            ? CancellationTokenSource.CreateLinkedTokenSource(cancellationToken)
-            : null;
+          var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
 
-          linkedCts?.CancelAfter(timeout.Value);
+          if (effectiveTimeout != System.Threading.Timeout.InfiniteTimeSpan)
+          {
+            linkedCts.CancelAfter(effectiveTimeout);
+          }
 
           try
           {
-            HttpResponseMessage response = await client.SendAsync(requestMessage, linkedCts?.Token ?? cancellationToken);
+            HttpResponseMessage response = await client.SendAsync(requestMessage, linkedCts.Token).ConfigureAwait(false);
 
             if (throwOnNonSuccessStatusCode && !response.IsSuccessStatusCode)
             {
@@ -269,13 +276,19 @@ namespace AppliedHttpClient.Builder
             Log(stopwatch.Elapsed, -1, "Отменено токеном отмены.");
             throw;
           }
+          catch (OperationCanceledException ex)
+          {
+            // Таймаут попытки (внешний токен не отменён): считаем ошибкой выполнения,
+            // повторные попытки допускаются. Тип исключения сохраняем для диагностики.
+            lastException = ex;
+          }
           catch (Exception ex)
           {
             lastException = ex;
           }
           finally
           {
-            linkedCts?.Dispose();
+            linkedCts.Dispose();
           }
         }
       }
@@ -283,9 +296,13 @@ namespace AppliedHttpClient.Builder
       stopwatch.Stop();
       Log(stopwatch.Elapsed, -1, lastException?.Message);
 
+      string failureReason = lastException is OperationCanceledException
+        ? string.Format("истёк таймаут ({0} с)", effectiveTimeout.TotalSeconds)
+        : lastException?.Message;
+
       throw new AppliedException(
         string.Format("Запрос {0} {1} выполнен с ошибкой после {2} попыток: {3}",
-          Method.Method, BuildUrl(), retries + 1, lastException?.Message),
+          Method.Method, BuildUrl(), retries + 1, failureReason),
         response: null,
         innerException: lastException);
     }
@@ -298,9 +315,9 @@ namespace AppliedHttpClient.Builder
     /// <returns>Задача, результатом которой является десериализованный объект.</returns>
     public async Task<T> SendAsync<T>(CancellationToken cancellationToken = default(CancellationToken))
     {
-      using (var response = await SendAsync(cancellationToken))
+      using (var response = await SendAsync(cancellationToken).ConfigureAwait(false))
       {
-        return await response.JsonAsync<T>();
+        return await response.JsonAsync<T>().ConfigureAwait(false);
       }
     }
 
@@ -337,6 +354,10 @@ namespace AppliedHttpClient.Builder
     private HttpRequestMessage BuildRequestMessage()
     {
       var requestMessage = new HttpRequestMessage(Method, BuildUrl());
+
+      // Новое содержимое на каждую попытку: предыдущее освобождено вместе с HttpRequestMessage.
+      HttpContent content = contentFactory?.Invoke();
+
 
       // Заголовки содержимого (Content-Type и прочие) нельзя добавлять в коллекцию заголовков запроса:
       // они применяются к содержимому, перекрывая значение по умолчанию.

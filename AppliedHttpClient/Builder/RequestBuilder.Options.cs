@@ -16,6 +16,12 @@ namespace AppliedHttpClient.Builder
     /// <returns>Конструктор запроса.</returns>
     public RequestBuilder Timeout(TimeSpan timeout)
     {
+      if (timeout <= TimeSpan.Zero && timeout != System.Threading.Timeout.InfiniteTimeSpan)
+      {
+        throw new ArgumentOutOfRangeException(nameof(timeout),
+          "Таймаут должен быть положительным либо System.Threading.Timeout.InfiniteTimeSpan.");
+      }
+
       this.timeout = timeout;
 
       return this;

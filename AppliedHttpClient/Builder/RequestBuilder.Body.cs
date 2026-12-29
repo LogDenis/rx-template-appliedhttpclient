@@ -1,6 +1,5 @@
 using AppliedHttpClient.Enums;
 using AppliedHttpClient.Infastructure;
-using HttpMethod = System.Net.Http.HttpMethod;
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -11,7 +10,8 @@ using System.Text;
 namespace AppliedHttpClient.Builder
 {
   /// <summary>
-  /// Конструктор тела запроса.
+  /// Конструктор тела запроса. Тело задаётся фабрикой: содержимое создаётся заново
+  /// на каждую попытку отправки и корректно переживает повторные попытки (retry).
   /// </summary>
   public partial class RequestBuilder
   {
@@ -22,11 +22,12 @@ namespace AppliedHttpClient.Builder
     /// <returns>Конструктор запроса.</returns>
     public RequestBuilder BodyJson(string content)
     {
-      return SetContent(new StringContent(content, defaultEncoding, ContentType.ApplicationJson));
+      return SetContent(() => new StringContent(content, defaultEncoding, ContentType.ApplicationJson));
     }
 
     /// <summary>
     /// Отправить объект в виде JSON данных (сериализация через <see cref="JsonProvider"/>).
+    /// Объект сериализуется один раз при построении запроса.
     /// </summary>
     /// <param name="value">Объект сериализации.</param>
     /// <returns>Конструктор запроса.</returns>
@@ -47,7 +48,7 @@ namespace AppliedHttpClient.Builder
     /// <returns>Конструктор запроса.</returns>
     public RequestBuilder BodyXml(string content)
     {
-      return SetContent(new StringContent(content, defaultEncoding, ContentType.ApplicationXML));
+      return SetContent(() => new StringContent(content, defaultEncoding, ContentType.ApplicationXML));
     }
 
     /// <summary>
@@ -57,7 +58,7 @@ namespace AppliedHttpClient.Builder
     /// <returns>Конструктор запроса.</returns>
     public RequestBuilder BodyText(string content)
     {
-      return SetContent(new StringContent(content, defaultEncoding, "text/plain"));
+      return SetContent(() => new StringContent(content, defaultEncoding, "text/plain"));
     }
 
     /// <summary>
@@ -72,7 +73,10 @@ namespace AppliedHttpClient.Builder
         throw new ArgumentNullException(nameof(fields));
       }
 
-      return SetContent(new FormUrlEncodedContent(fields));
+      // Материализуем один раз: перечисление может быть одноразовым (итератором).
+      var fieldArray = fields.ToArray();
+
+      return SetContent(() => new FormUrlEncodedContent(fieldArray));
     }
 
     /// <summary>
@@ -82,6 +86,11 @@ namespace AppliedHttpClient.Builder
     /// <returns>Конструктор запроса.</returns>
     public RequestBuilder BodyForm(IDictionary<string, string> fields)
     {
+      if (fields == null)
+      {
+        throw new ArgumentNullException(nameof(fields));
+      }
+
       return BodyForm(fields.Select(f => new KeyValuePair<string, string>(f.Key, f.Value)));
     }
 
@@ -97,15 +106,20 @@ namespace AppliedHttpClient.Builder
         throw new ArgumentNullException(nameof(bytes));
       }
 
-      var content = new ByteArrayContent(bytes);
-      content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue(ContentType.ApplicationOctetStream);
+      return SetContent(() =>
+      {
+        var content = new ByteArrayContent(bytes);
+        content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue(ContentType.ApplicationOctetStream);
 
-      return SetContent(content);
+        return content;
+      });
     }
 
     /// <summary>
     /// Отправить произвольный поток (application/octet-stream).
-    /// Данные читаются из потока стримингом, без загрузки целиком в память.
+    /// Перематываемый поток (CanSeek) при повторных попытках перематывается на исходную позицию;
+    /// неперематываемый при включённых повторах однократно буферизуется в память.
+    /// Поток принадлежит вызывающей стороне: библиотека его не освобождает.
     /// </summary>
     /// <param name="stream">Поток данных.</param>
     /// <param name="contentType">Content-Type (по умолчанию application/octet-stream).</param>
@@ -117,10 +131,45 @@ namespace AppliedHttpClient.Builder
         throw new ArgumentNullException(nameof(stream));
       }
 
-      var content = new StreamContent(stream);
-      content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue(contentType);
+      long initialPosition = stream.CanSeek ? stream.Position : 0L;
+      byte[] buffered = null;
 
-      return SetContent(content);
+      return SetContent(() =>
+      {
+        Stream streamToSend;
+
+        if (stream.CanSeek)
+        {
+          stream.Position = initialPosition;
+
+          // StreamContent.Dispose() освобождает поток: прячем его за неосвобождающей обёрткой.
+          streamToSend = new NonDisposingStream(stream);
+        }
+        else if (retries > 0)
+        {
+          // Неперематываемый поток можно прочитать только один раз:
+          // при включённых повторах буферизуем его один раз при первой отправке.
+          if (buffered == null)
+          {
+            using (var memory = new MemoryStream())
+            {
+              stream.CopyTo(memory);
+              buffered = memory.ToArray();
+            }
+          }
+
+          streamToSend = new MemoryStream(buffered);
+        }
+        else
+        {
+          streamToSend = new NonDisposingStream(stream);
+        }
+
+        var content = new StreamContent(streamToSend);
+        content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue(contentType);
+
+        return content;
+      });
     }
 
     /// <summary>
@@ -136,6 +185,7 @@ namespace AppliedHttpClient.Builder
 
     /// <summary>
     /// Загрузить файл (multipart/form-data) с указанным именем файла.
+    /// Файл открывается заново на каждую попытку отправки и не загружается целиком в память.
     /// </summary>
     /// <param name="pathToFile">Путь до файла.</param>
     /// <param name="inputFormName">Имя контрола формы.</param>
@@ -148,23 +198,22 @@ namespace AppliedHttpClient.Builder
         throw new FileNotFoundException("Файл не найден.", pathToFile);
       }
 
-      // Поток открывается и передается в содержимое: файл не загружается целиком в память.
-      // Освобождается автоматически вместе с HttpContent после выполнения запроса.
-      var fileStream = File.OpenRead(pathToFile);
-
-      var multipart = new MultipartFormDataContent();
-
-      var fileContent = new StreamContent(fileStream);
-      fileContent.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue(ContentType.ApplicationOctetStream);
-      fileContent.Headers.ContentDisposition = new System.Net.Http.Headers.ContentDispositionHeaderValue("form-data")
+      return SetContent(() =>
       {
-        Name = "\"" + inputFormName + "\"",
-        FileName = "\"" + fileName + "\""
-      };
+        var multipart = new MultipartFormDataContent();
 
-      multipart.Add(fileContent);
+        try
+        {
+          multipart.Add(CreateFileContent(pathToFile, inputFormName, fileName));
 
-      return SetContent(multipart);
+          return multipart;
+        }
+        catch
+        {
+          multipart.Dispose();
+          throw;
+        }
+      });
     }
 
     /// <summary>
@@ -179,42 +228,71 @@ namespace AppliedHttpClient.Builder
         throw new ArgumentNullException(nameof(files));
       }
 
-      var multipart = new MultipartFormDataContent();
+      var fileArray = files.ToArray();
 
-      foreach (var file in files)
+      foreach (var file in fileArray)
       {
         if (!File.Exists(file.Value))
         {
           throw new FileNotFoundException("Файл не найден.", file.Value);
         }
-
-        var fileContent = new StreamContent(File.OpenRead(file.Value));
-        fileContent.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue(ContentType.ApplicationOctetStream);
-        fileContent.Headers.ContentDisposition = new System.Net.Http.Headers.ContentDispositionHeaderValue("form-data")
-        {
-          Name = "\"" + file.Key + "\"",
-          FileName = "\"" + Path.GetFileName(file.Value) + "\""
-        };
-
-        multipart.Add(fileContent);
       }
 
-      return SetContent(multipart);
+      return SetContent(() =>
+      {
+        var multipart = new MultipartFormDataContent();
+
+        try
+        {
+          foreach (var file in fileArray)
+          {
+            multipart.Add(CreateFileContent(file.Value, file.Key, Path.GetFileName(file.Value)));
+          }
+
+          return multipart;
+        }
+        catch
+        {
+          // Освобождаем уже открытые файловые потоки при сбое построения содержимого.
+          multipart.Dispose();
+          throw;
+        }
+      });
     }
 
     /// <summary>
-    /// Установить содержимое запроса.
+    /// Создать часть multipart с файлом. Поток файла освобождается вместе с содержимым.
     /// </summary>
-    /// <param name="newContent">Содержимое запроса.</param>
-    /// <returns>Конструктор запроса.</returns>
-    private RequestBuilder SetContent(HttpContent newContent)
+    /// <param name="pathToFile">Путь до файла.</param>
+    /// <param name="inputFormName">Имя контрола формы.</param>
+    /// <param name="fileName">Имя файла, передаваемое серверу.</param>
+    /// <returns>Содержимое формы с файлом.</returns>
+    private static HttpContent CreateFileContent(string pathToFile, string inputFormName, string fileName)
     {
-      if (Method == HttpMethod.Get || Method == HttpMethod.Head)
+      var fileContent = new StreamContent(File.OpenRead(pathToFile));
+      fileContent.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue(ContentType.ApplicationOctetStream);
+      fileContent.Headers.ContentDisposition = new System.Net.Http.Headers.ContentDispositionHeaderValue("form-data")
+      {
+        Name = "\"" + inputFormName + "\"",
+        FileName = "\"" + fileName + "\""
+      };
+
+      return fileContent;
+    }
+
+    /// <summary>
+    /// Установить фабрику содержимого запроса.
+    /// </summary>
+    /// <param name="factory">Фабрика содержимого: вызывается на каждую попытку отправки.</param>
+    /// <returns>Конструктор запроса.</returns>
+    private RequestBuilder SetContent(Func<HttpContent> factory)
+    {
+      if (Method == System.Net.Http.HttpMethod.Get || Method == System.Net.Http.HttpMethod.Head)
       {
         throw new InvalidOperationException("Невозможно использовать тело запроса при использовании Get или Head запроса.");
       }
 
-      content = newContent;
+      contentFactory = factory ?? throw new ArgumentNullException(nameof(factory));
 
       return this;
     }
